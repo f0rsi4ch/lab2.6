@@ -1,0 +1,289 @@
+import csv
+import json
+import os
+import pickle
+import time
+from dataclasses import dataclass
+from enum import Enum
+
+
+class PaymentMethod(Enum):
+    CARD = "Card"
+    CASH = "Cash"
+    PAYPAL = "Paypal"
+
+
+@dataclass
+class ProductData:
+    name: str
+    price: float
+    stock: int
+
+
+class Product:
+    def __init__(self, data: ProductData):
+        if data.price < 0:
+            raise ValueError("Price cannot be negative")
+        if data.stock < 0:
+            raise ValueError("Stock cannot be negative")
+        self._data = data
+
+    @property
+    def name(self): return self._data.name
+
+    @property
+    def price(self): return self._data.price
+
+    @price.setter
+    def price(self, value):
+        if value < 0:
+            raise ValueError("Price cannot be negative")
+        self._data.price = value
+
+    @property
+    def stock(self): return self._data.stock
+
+    @stock.setter
+    def stock(self, value):
+        if value < 0:
+            raise ValueError("Stock cannot be negative")
+        self._data.stock = value
+
+    def __str__(self):
+        return f"Product: {self.name}, Price: {self.price}"
+
+    def __repr__(self):
+        return f"Product(name='{self.name}', price={self.price})"
+
+    def __add__(self, other):
+        if isinstance(other, (int, float)):
+            new_data = ProductData(self.name, self.price + other, self.stock)
+            return Product(new_data)
+        raise TypeError("Support only numeric addition")
+
+    def __lt__(self, other):
+        if not isinstance(other, Product): return NotImplemented
+        return self.price < other.price
+
+    def get_final_price(self):
+        return self.price
+
+
+class DigitalProduct(Product):
+    def __init__(self, data: ProductData, size):
+        super().__init__(data)
+        self.size = size
+
+    def get_final_price(self):
+        return self.price * 0.9
+
+
+class PhysicalProduct(Product):
+    def __init__(self, data: ProductData, weight, shipping_cost):
+        super().__init__(data)
+        self.weight = weight
+        self.shipping_cost = shipping_cost
+
+    def get_final_price(self):
+        return self.price + self.shipping_cost
+
+
+class TaxCalculator:
+    def __init__(self, tax_rate: float):
+        self.tax_rate = tax_rate
+        self.calculations_count = 0
+        self.total_tax_accumulated = 0.0
+
+    def __call__(self, price: float) -> float:
+        self.calculations_count += 1
+        calculated_tax = price * self.tax_rate
+        self.total_tax_accumulated += calculated_tax
+        return calculated_tax
+
+
+class PhysicalProductIterator:
+    def __init__(self, items_list):
+        self.items_list = items_list
+        self.index = 0
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        while self.index < len(self.items_list):
+            product, qty = self.items_list[self.index]
+            self.index += 1
+            if isinstance(product, PhysicalProduct):
+                return product, qty
+        raise StopIteration
+
+
+class ShoppingCart:
+    def __init__(self):
+        self.items = []
+        self.tax_calculator = TaxCalculator(0.20)
+        self.config = {}
+
+    def add(self, product: Product, qty: int):
+        max_limit = self.config.get("max_items_limit", 999)
+        current_total = sum(q for _, q in self.items)
+        
+        if current_total + qty > max_limit:
+            print(f"[Warning] System restriction! Cannot add {qty} items. Cart limit: {max_limit}")
+            return
+
+        if qty > product.stock:
+            raise ValueError("Not enough stock")
+        self.items.append((product, qty))
+
+    def __len__(self):
+        return len(self.items)
+
+    def __iter__(self):
+        sorted_items = sorted(self.items, key=lambda x: x[0].price)
+        return iter(sorted_items)
+
+    def get_physical_products(self):
+        return PhysicalProductIterator(self.items)
+
+    def generate_receipt_chunks(self, chunk_size: int):
+        for i in range(0, len(self.items), chunk_size):
+            yield self.items[i:i + chunk_size]
+
+    # 4. Task "External Configuration" (JSON)
+    def load_config(self, filepath="config.json"):
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        full_path = os.path.join(current_dir, filepath)
+        
+        with open(full_path, 'r', encoding='utf-8') as f:
+            self.config = json.load(f)
+        print(f"[System] Configuration from JSON loaded successfully.")
+        print(f" -> Store Name: {self.config.get('store_name')}")
+        print(f" -> System Cart Limit: {self.config.get('max_items_limit')} items")
+
+    # 2. Task "Full System Backup" (Pickle)
+    def save_system_state(self, filepath="system_backup.pkl"):
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        full_path = os.path.join(current_dir, filepath)
+        
+        with open(full_path, 'wb') as f:
+            pickle.dump(self.items, f)
+        print("[System] Full cart state (all objects and types) serialized to Pickle.")
+
+    def load_system_state(self, filepath="system_backup.pkl"):
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        full_path = os.path.join(current_dir, filepath)
+        
+        try:
+            with open(full_path, 'rb') as f:
+                self.items = pickle.load(f)
+            print(f"[System] State restored successfully. Items in cart: {len(self.items)}")
+        except FileNotFoundError:
+            print("[Error] Backup file not found. Starting with an empty cart.")
+
+    # 3. Task "Tabular Report" (CSV)
+    def export_sales_report(self, filepath="sales_report.csv"):
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        full_path = os.path.join(current_dir, filepath)
+        
+        with open(full_path, 'w', newline='', encoding='utf-8') as f:
+            writer = csv.writer(f, delimiter=',')
+            writer.writerow(["Product Name", "Product Type", "Quantity", "Base Price", "Final Price"])
+            
+            for prod, qty in self.items:
+                prod_type = "Digital" if isinstance(prod, DigitalProduct) else "Physical"
+                writer.writerow([
+                    prod.name, 
+                    prod_type, 
+                    qty, 
+                    prod.price, 
+                    prod.get_final_price()
+                ])
+        print(f"[System] Sales report exported to CSV file: {full_path}")
+
+
+class Checkout:
+    def __init__(self, cart: ShoppingCart):
+        self.cart = cart
+        self.start_time = None
+
+    def __enter__(self):
+        self.start_time = time.time()
+        for p, q in self.cart.items:
+            if p.stock < q:
+                raise ValueError(f"{p.name} out of stock")
+            p.stock -= q
+        print("Products reserved")
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        duration = time.time() - self.start_time
+        if duration > 5:
+            print(f"Timeout: {duration:.1f}s. Status: Expired.")
+            for p, q in self.cart.items:
+                p.stock += q
+            return False
+        if exc_type:
+            for p, q in self.cart.items:
+                p.stock += q
+            print("Payment failed, stock restored")
+            return False
+        else:
+            print("Payment success")
+        return False
+
+
+if __name__ == "__main__":
+    try:
+        cart = ShoppingCart()
+        print("=== 1. READING EXTERNAL CONFIGURATION (JSON) ===")
+        cart.load_config()
+
+        print("\n=== 2. CREATING AND ADDING OBJECTS ===")
+        print("Choose product type: 1 - Digital, 2 - Physical")
+        p_type = int(input("Type: "))
+
+        name = input("Product name: ")
+        price = float(input("Price: "))
+        stock = int(input("Stock availability: "))
+        data = ProductData(name, price, stock)
+
+        if p_type == 1:
+            size = float(input("File size (MB): "))
+            product = DigitalProduct(data, size)
+        else:
+            weight = float(input("Weight (kg): "))
+            shipping = float(input("Shipping cost: "))
+            product = PhysicalProduct(data, weight, shipping)
+
+        qty = int(input("How many items to add to cart: "))
+        cart.add(product, qty)
+
+        print("\nAttempting to add 50 more items to test configuration limit:")
+        cart.add(product, 50)
+
+        print("\n=== 3. FULL SYSTEM BACKUP (PICKLE) ===")
+        cart.save_system_state()
+
+        print("\n=== 4. SIMULATING PROGRAM RESTART ===")
+        print("Removing cart object from RAM...")
+        del cart
+
+        print("\nCreating a new empty cart and restoring state...")
+        new_cart = ShoppingCart()
+        new_cart.load_config()  
+        new_cart.load_system_state()  
+
+        print("\n=== 5. EXPORTING TABULAR REPORT (CSV) ===")
+        new_cart.export_sales_report()
+
+        print("\n=== 6. FINAL CHECKOUT PROCESSING ===")
+        with Checkout(new_cart):
+            confirm = input("Type 'pay' to confirm your payment: ")
+            if confirm != "pay":
+                raise Exception("Payment cancelled by user")
+
+    except ValueError as e:
+        print("ValueError caught:", e)
+    except Exception as e:
+        print("Exception caught:", e)
